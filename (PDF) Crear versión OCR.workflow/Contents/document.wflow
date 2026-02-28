@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AMApplicationBuild</key>
+	<string>534</string>
+	<key>AMApplicationVersion</key>
+	<string>2.10</string>
+	<key>AMDocumentVersion</key>
+	<string>2</string>
+	<key>actions</key>
+	<array>
+		<dict>
+			<key>action</key>
+			<dict>
+				<key>AMAccepts</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Optional</key>
+					<true/>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>AMActionVersion</key>
+				<string>2.0.3</string>
+				<key>AMApplication</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>AMParameterProperties</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<dict/>
+					<key>CheckedForUserDefaultShell</key>
+					<dict/>
+					<key>inputMethod</key>
+					<dict/>
+					<key>shell</key>
+					<dict/>
+					<key>source</key>
+					<dict/>
+				</dict>
+				<key>AMProvides</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>ActionBundlePath</key>
+				<string>/System/Library/Automator/Run Shell Script.action</string>
+				<key>ActionName</key>
+				<string>Ejecutar script de shell</string>
+				<key>ActionParameters</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<string>#!/bin/zsh
+# PDF · OCR (con progreso visible por "diálogos" auto-cierre)
+# - Soporta varios idiomas (ES/EN/ES+EN)
+# - Si Cancelas, sale sin error
+# - Muestra progreso aunque las notificaciones estén desactivadas
+# - Resumen final en un único alert
+# Requisitos: brew install ocrmypdf (y opcional qpdf para detectar contraseña)
+
+# --- Salida limpia si no hay PDFs ---
+if [ "$#" -lt 1 ]; then
+  osascript -e 'display alert "Selecciona al menos 1 PDF"'
+  exit 0
+fi
+
+# PATH típico de Homebrew (Automator suele no cargarlo)
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+OCR="/opt/homebrew/bin/ocrmypdf"
+QPDF="/opt/homebrew/bin/qpdf"
+
+if [ ! -x "$OCR" ]; then
+  osascript -e 'display alert "ocrmypdf no encontrado. Instala con: brew install ocrmypdf"'
+  exit 0
+fi
+
+# --- Función de progreso: ventana pequeña que se cierra sola ---
+show_progress() {
+  local t="$1"
+  # Escapar comillas dobles para AppleScript
+  t="${t//\"/\\\"}"
+  osascript -e "display dialog \"${t}\" with title \"PDF · OCR\" buttons {} giving up after 1" &gt;/dev/null 2&gt;&amp;1
+}
+
+# --- Selector de idioma (Cancelar -&gt; salir limpio) ---
+lang_choice=$(
+  osascript -e 'display dialog "Idioma para OCR:" buttons {"Cancelar","Español","Inglés","Español + Inglés"} default button "Español"' \
+           -e 'button returned of result' 2&gt;/dev/null
+) || exit 0
+
+[ "$lang_choice" = "Cancelar" ] &amp;&amp; exit 0
+
+case "$lang_choice" in
+  "Español") LANG="spa" ;;
+  "Inglés") LANG="eng" ;;
+  "Español + Inglés") LANG="spa+eng" ;;
+  *) LANG="spa" ;;
+esac
+
+total="$#"
+show_progress "OCR iniciado: ${total} PDF(s)"
+
+tmpdir="$(mktemp -d)"
+cleanup(){ rm -rf "$tmpdir" &gt;/dev/null 2&gt;&amp;1; }
+trap cleanup EXIT
+
+failed=()
+ok=()
+
+i=0
+for f in "$@"; do
+  i=$((i+1))
+  base="$(basename "$f" .pdf)"
+  dir="$(dirname "$f")"
+  out="$dir/${base}_OCR.pdf"
+  log="$tmpdir/ocr_${i}.log"
+
+  show_progress "Procesando ${i}/${total}: ${base}.pdf"
+
+  # Detectar PDFs con contraseña (si qpdf está disponible)
+  if [ -x "$QPDF" ]; then
+    "$QPDF" --requires-password "$f" &gt;/dev/null 2&gt;&amp;1
+    if [ $? -eq 0 ]; then
+      failed+=("${base}.pdf — PDF con contraseña")
+      continue
+    fi
+  fi
+
+  # Ejecutar OCR (capturamos salida en log para diagnóstico)
+  "$OCR" \
+    -l "$LANG" \
+    --skip-text \
+    --optimize 1 \
+    "$f" "$out" &gt;"$log" 2&gt;&amp;1
+
+  if [ $? -ne 0 ] || [ ! -f "$out" ]; then
+    reason="$(grep -m 1 -E 'ERROR|Error|Exception|Traceback|failed|Invalid|password|permission|not found' "$log" | head -n 1)"
+    [ -z "$reason" ] &amp;&amp; reason="Fallo (posible idioma no instalado, PDF dañado o dependencias)"
+    failed+=("${base}.pdf — ${reason}")
+    rm -f "$out" &gt;/dev/null 2&gt;&amp;1
+  else
+    ok+=("$(basename "$out")")
+  fi
+done
+
+# --- Resumen final (un único alert) ---
+msg=""
+if [ ${#ok[@]} -gt 0 ]; then
+  msg="$msg✅ OK:\n$(printf "%s\n" "${ok[@]}")\n\n"
+fi
+if [ ${#failed[@]} -gt 0 ]; then
+  msg="$msg❌ Falló:\n$(printf "%s\n" "${failed[@]}")\n\n"
+  msg="$msgSugerencias:\n- Si falta idioma: brew install tesseract-lang\n- Si tiene contraseña: quítala antes\n- Si es raro/dañado: prueba a reexportarlo o normalizarlo con qpdf"
+fi
+
+# Escapar comillas para AppleScript y mostrar
+msg_esc=$(printf "%s" "$msg" | sed 's/"/\\"/g')
+osascript -e "display alert \"OCR terminado\" message \"$msg_esc\""
+
+exit 0</string>
+					<key>CheckedForUserDefaultShell</key>
+					<true/>
+					<key>inputMethod</key>
+					<integer>1</integer>
+					<key>shell</key>
+					<string>/bin/zsh</string>
+					<key>source</key>
+					<string></string>
+				</dict>
+				<key>BundleIdentifier</key>
+				<string>com.apple.RunShellScript</string>
+				<key>CFBundleVersion</key>
+				<string>2.0.3</string>
+				<key>CanShowSelectedItemsWhenRun</key>
+				<false/>
+				<key>CanShowWhenRun</key>
+				<true/>
+				<key>Category</key>
+				<array>
+					<string>AMCategoryUtilities</string>
+				</array>
+				<key>Class Name</key>
+				<string>RunShellScriptAction</string>
+				<key>InputUUID</key>
+				<string>3B6B910E-9C86-40D6-8439-352F7C533CF3</string>
+				<key>Keywords</key>
+				<array>
+					<string>Shell</string>
+					<string>Script</string>
+					<string>Comando</string>
+					<string>Ejecutar</string>
+					<string>Unix</string>
+				</array>
+				<key>OutputUUID</key>
+				<string>7F692178-8661-4083-B20F-10AA6471ED81</string>
+				<key>UUID</key>
+				<string>8AB4657A-34CF-4FC4-9661-C32F95CE9AED</string>
+				<key>UnlocalizedApplications</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>arguments</key>
+				<dict>
+					<key>0</key>
+					<dict>
+						<key>default value</key>
+						<integer>0</integer>
+						<key>name</key>
+						<string>inputMethod</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>0</string>
+					</dict>
+					<key>1</key>
+					<dict>
+						<key>default value</key>
+						<false/>
+						<key>name</key>
+						<string>CheckedForUserDefaultShell</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>1</string>
+					</dict>
+					<key>2</key>
+					<dict>
+						<key>default value</key>
+						<string></string>
+						<key>name</key>
+						<string>source</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>2</string>
+					</dict>
+					<key>3</key>
+					<dict>
+						<key>default value</key>
+						<string></string>
+						<key>name</key>
+						<string>COMMAND_STRING</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>3</string>
+					</dict>
+					<key>4</key>
+					<dict>
+						<key>default value</key>
+						<string>/bin/sh</string>
+						<key>name</key>
+						<string>shell</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>4</string>
+					</dict>
+				</dict>
+				<key>conversionLabel</key>
+				<integer>0</integer>
+				<key>isViewVisible</key>
+				<integer>1</integer>
+				<key>location</key>
+				<string>400.000000:305.000000</string>
+				<key>nibPath</key>
+				<string>/System/Library/Automator/Run Shell Script.action/Contents/Resources/Base.lproj/main.nib</string>
+			</dict>
+			<key>isViewVisible</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>connectors</key>
+	<dict/>
+	<key>workflowMetaData</key>
+	<dict>
+		<key>applicationBundleID</key>
+		<string>com.apple.finder</string>
+		<key>applicationBundleIDsByPath</key>
+		<dict>
+			<key>/System/Library/CoreServices/Finder.app</key>
+			<string>com.apple.finder</string>
+		</dict>
+		<key>applicationPath</key>
+		<string>/System/Library/CoreServices/Finder.app</string>
+		<key>applicationPaths</key>
+		<array>
+			<string>/System/Library/CoreServices/Finder.app</string>
+		</array>
+		<key>inputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject.PDF</string>
+		<key>outputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>presentationMode</key>
+		<integer>15</integer>
+		<key>processesInput</key>
+		<false/>
+		<key>serviceApplicationBundleID</key>
+		<string>com.apple.finder</string>
+		<key>serviceApplicationPath</key>
+		<string>/System/Library/CoreServices/Finder.app</string>
+		<key>serviceInputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject.PDF</string>
+		<key>serviceOutputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>serviceProcessesInput</key>
+		<false/>
+		<key>systemImageName</key>
+		<string>NSActionTemplate</string>
+		<key>useAutomaticInputType</key>
+		<false/>
+		<key>workflowTypeIdentifier</key>
+		<string>com.apple.Automator.servicesMenu</string>
+	</dict>
+</dict>
+</plist>

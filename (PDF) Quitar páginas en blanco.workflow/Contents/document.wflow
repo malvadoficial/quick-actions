@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AMApplicationBuild</key>
+	<string>534</string>
+	<key>AMApplicationVersion</key>
+	<string>2.10</string>
+	<key>AMDocumentVersion</key>
+	<string>2</string>
+	<key>actions</key>
+	<array>
+		<dict>
+			<key>action</key>
+			<dict>
+				<key>AMAccepts</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Optional</key>
+					<true/>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>AMActionVersion</key>
+				<string>2.0.3</string>
+				<key>AMApplication</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>AMParameterProperties</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<dict/>
+					<key>CheckedForUserDefaultShell</key>
+					<dict/>
+					<key>inputMethod</key>
+					<dict/>
+					<key>shell</key>
+					<dict/>
+					<key>source</key>
+					<dict/>
+				</dict>
+				<key>AMProvides</key>
+				<dict>
+					<key>Container</key>
+					<string>List</string>
+					<key>Types</key>
+					<array>
+						<string>com.apple.cocoa.string</string>
+					</array>
+				</dict>
+				<key>ActionBundlePath</key>
+				<string>/System/Library/Automator/Run Shell Script.action</string>
+				<key>ActionName</key>
+				<string>Ejecutar script de shell</string>
+				<key>ActionParameters</key>
+				<dict>
+					<key>COMMAND_STRING</key>
+					<string>if [ "$#" -lt 1 ]; then
+  osascript -e 'display alert "Selecciona al menos 1 PDF"'
+  exit 1
+fi
+
+PDFINFO="/opt/homebrew/bin/pdfinfo"
+PDFTOTEXT="/opt/homebrew/bin/pdftotext"
+PDFCPU="/opt/homebrew/bin/pdfcpu"
+
+if [ ! -x "$PDFINFO" ] || [ ! -x "$PDFTOTEXT" ] || [ ! -x "$PDFCPU" ]; then
+  osascript -e 'display alert "Faltan herramientas. Instala con: brew install poppler pdfcpu"'
+  exit 1
+fi
+
+# Convierte lista de páginas "1 2 4 5 6 9" -&gt; "1-2,4-6,9"
+to_ranges() {
+  awk '
+  BEGIN{prev=-1; start=-1; out=""}
+  {
+    p=$1
+    if(start==-1){start=p; prev=p; next}
+    if(p==prev+1){prev=p; next}
+    # cerrar rango anterior
+    if(out!="") out=out","
+    if(start==prev) out=out start; else out=out start"-"prev
+    start=p; prev=p
+  }
+  END{
+    if(start!=-1){
+      if(out!="") out=out","
+      if(start==prev) out=out start; else out=out start"-"prev
+    }
+    print out
+  }'
+}
+
+for f in "$@"; do
+  dir="$(dirname "$f")"
+  base="$(basename "$f" .pdf)"
+  out="$dir/${base}_noblank.pdf"
+
+  pages=$("$PDFINFO" "$f" 2&gt;/dev/null | awk -F: '/^Pages/ {gsub(/ /,"",$2); print $2}')
+  if [ -z "$pages" ]; then
+    osascript -e 'display alert "No pude leer el número de páginas."'
+    exit 1
+  fi
+
+  tmp="$(mktemp)"
+  "$PDFTOTEXT" "$f" "$tmp" &gt;/dev/null 2&gt;&amp;1 || { rm -f "$tmp"; osascript -e 'display alert "Error extrayendo texto."'; exit 1; }
+
+  # pdftotext separa páginas con form feed (\f). Detectamos páginas con algo distinto de espacios.
+  # Construimos lista de páginas NO vacías.
+  nonempty="$(awk '
+    BEGIN{RS="\f"; p=0}
+    {p++; t=$0; gsub(/[[:space:]]/,"",t); if(length(t)&gt;0) print p}
+  ' "$tmp")"
+
+  rm -f "$tmp"
+
+  if [ -z "$nonempty" ]; then
+    osascript -e 'display alert "Parece que todas las páginas están vacías (o no tienen texto). No hago nada."'
+    continue
+  fi
+
+  sel="$(printf "%s\n" "$nonempty" | to_ranges)"
+
+  # Nos quedamos SOLO con las páginas no vacías
+  "$PDFCPU" trim -pages "$sel" "$f" "$out" &gt;/dev/null 2&gt;&amp;1 \
+    || { osascript -e 'display alert "Error recortando páginas."'; exit 1; }
+done
+
+osascript -e 'display notification "Páginas en blanco (sin texto) eliminadas (_noblank.pdf)"'</string>
+					<key>CheckedForUserDefaultShell</key>
+					<true/>
+					<key>inputMethod</key>
+					<integer>1</integer>
+					<key>shell</key>
+					<string>/bin/zsh</string>
+					<key>source</key>
+					<string></string>
+				</dict>
+				<key>BundleIdentifier</key>
+				<string>com.apple.RunShellScript</string>
+				<key>CFBundleVersion</key>
+				<string>2.0.3</string>
+				<key>CanShowSelectedItemsWhenRun</key>
+				<false/>
+				<key>CanShowWhenRun</key>
+				<true/>
+				<key>Category</key>
+				<array>
+					<string>AMCategoryUtilities</string>
+				</array>
+				<key>Class Name</key>
+				<string>RunShellScriptAction</string>
+				<key>InputUUID</key>
+				<string>D2ED8FC7-1F18-4999-927D-93534D6E451D</string>
+				<key>Keywords</key>
+				<array>
+					<string>Shell</string>
+					<string>Script</string>
+					<string>Comando</string>
+					<string>Ejecutar</string>
+					<string>Unix</string>
+				</array>
+				<key>OutputUUID</key>
+				<string>8E843962-E9E2-4AEC-8687-98EF13DD5897</string>
+				<key>UUID</key>
+				<string>B5417F8B-1BFA-4718-ADFC-4A8C685DBD42</string>
+				<key>UnlocalizedApplications</key>
+				<array>
+					<string>Automator</string>
+				</array>
+				<key>arguments</key>
+				<dict>
+					<key>0</key>
+					<dict>
+						<key>default value</key>
+						<integer>0</integer>
+						<key>name</key>
+						<string>inputMethod</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>0</string>
+					</dict>
+					<key>1</key>
+					<dict>
+						<key>default value</key>
+						<false/>
+						<key>name</key>
+						<string>CheckedForUserDefaultShell</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>1</string>
+					</dict>
+					<key>2</key>
+					<dict>
+						<key>default value</key>
+						<string></string>
+						<key>name</key>
+						<string>source</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>2</string>
+					</dict>
+					<key>3</key>
+					<dict>
+						<key>default value</key>
+						<string></string>
+						<key>name</key>
+						<string>COMMAND_STRING</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>3</string>
+					</dict>
+					<key>4</key>
+					<dict>
+						<key>default value</key>
+						<string>/bin/sh</string>
+						<key>name</key>
+						<string>shell</string>
+						<key>required</key>
+						<string>0</string>
+						<key>type</key>
+						<string>0</string>
+						<key>uuid</key>
+						<string>4</string>
+					</dict>
+				</dict>
+				<key>conversionLabel</key>
+				<integer>0</integer>
+				<key>isViewVisible</key>
+				<integer>1</integer>
+				<key>location</key>
+				<string>400.000000:305.000000</string>
+				<key>nibPath</key>
+				<string>/System/Library/Automator/Run Shell Script.action/Contents/Resources/Base.lproj/main.nib</string>
+			</dict>
+			<key>isViewVisible</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>connectors</key>
+	<dict/>
+	<key>workflowMetaData</key>
+	<dict>
+		<key>applicationBundleID</key>
+		<string>com.apple.finder</string>
+		<key>applicationBundleIDsByPath</key>
+		<dict>
+			<key>/System/Library/CoreServices/Finder.app</key>
+			<string>com.apple.finder</string>
+		</dict>
+		<key>applicationPath</key>
+		<string>/System/Library/CoreServices/Finder.app</string>
+		<key>applicationPaths</key>
+		<array>
+			<string>/System/Library/CoreServices/Finder.app</string>
+		</array>
+		<key>inputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject.PDF</string>
+		<key>outputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>presentationMode</key>
+		<integer>15</integer>
+		<key>processesInput</key>
+		<false/>
+		<key>serviceApplicationBundleID</key>
+		<string>com.apple.finder</string>
+		<key>serviceApplicationPath</key>
+		<string>/System/Library/CoreServices/Finder.app</string>
+		<key>serviceInputTypeIdentifier</key>
+		<string>com.apple.Automator.fileSystemObject.PDF</string>
+		<key>serviceOutputTypeIdentifier</key>
+		<string>com.apple.Automator.nothing</string>
+		<key>serviceProcessesInput</key>
+		<false/>
+		<key>systemImageName</key>
+		<string>NSActionTemplate</string>
+		<key>useAutomaticInputType</key>
+		<false/>
+		<key>workflowTypeIdentifier</key>
+		<string>com.apple.Automator.servicesMenu</string>
+	</dict>
+</dict>
+</plist>
